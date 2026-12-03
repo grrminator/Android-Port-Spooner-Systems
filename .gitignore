@@ -9,3 +9,4 @@ captures/
 # Spooner's own files are downloaded at build time - never commit them
 app/src/main/assets/spooner/
 .spooner/
+/app/release
