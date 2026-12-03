@@ -15,7 +15,7 @@ See [PORT_PLAN.md](PORT_PLAN.md) for how it works and what's next.
 
 - Runs **his own service** (`server/dash_server.pyc`, unchanged) on the phone or tablet, in Python 3.13.
 - Shows **his dashboard** in full screen.
-- Connects to **SpoonerRelay on your game PC** (the same relay the second-PC setup uses, in Game PC mode). No Spooner PC is needed. Over Wi-Fi it gets:
+- Connects to [**SpoonerRelay**](https://github.com/grrminator/RelayForSpoonerSystems) on your game PC (in Game PC mode). No Spooner PC is needed. Over Wi-Fi it gets:
   - live telemetry,
   - the live `Game.log`, `USER.cfg` and keybinds (`actionmaps.xml`). The game PC's copies always win, and a copy from the phone that would remove one of your settings is refused,
   - whether Star Citizen is running,
@@ -27,13 +27,47 @@ See [PORT_PLAN.md](PORT_PLAN.md) for how it works and what's next.
 - The game PC's `USER.cfg` replaces a stale mirror copy, and a removed setting is refused.
 - Keys arrive as down/up pairs with modifiers around them, with the same 120 ms limit as the Windows app.
 
-## Connect it to your game PC
+## Connect it to your game PC (SpoonerRelay)
 
-1. On the game PC, run **SpoonerRelay** in **Game PC** mode, with the firewall rule from its README. Note its **LAN address** and **token** (Settings shows both).
-2. Start the app. On first run it asks for the **game PC address**, **port** (50600) and **token**. Tap **Test connection**, then **Save & connect**.
-3. To change them later, press the phone's **Back** button.
+The app gets its data from your game PC through **SpoonerRelay**, a small Windows tray app:
+**https://github.com/grrminator/RelayForSpoonerSystems** (download `SpoonerRelay.exe` from its [Releases](https://github.com/grrminator/RelayForSpoonerSystems/releases)).
 
-The phone must be on the same network as the game PC. The relay only accepts local-network addresses.
+You only need the relay **on the game PC**. Nothing else goes on the phone, and no second PC is needed.
+
+### 1. Set up the relay on the game PC
+
+1. Download `SpoonerRelay.exe` and put it somewhere permanent (for example `C:\Tools\SpoonerRelay\`). It's self-contained: no .NET install needed.
+2. Run it. The Settings window opens on first run.
+   - Choose **This is the GAME PC**.
+   - Click **Browse...** and pick your Star Citizen folder (for example `D:\RSI\StarCitizen\LIVE`), or click **Auto-detect**. A green tick means it found the game.
+   - Keep **Press keys sent from the Spooner PC** ticked if you want the dash's buttons to press keys in the game.
+   - Note the **LAN address** shown, and click **Copy** next to the **token**. You'll type both into the phone.
+   - Click **Save & Start**. The relay now sits in the system tray.
+3. Allow the phone through the Windows firewall. Run this once in an **admin** Command Prompt:
+   ```
+   netsh advfirewall firewall add rule name="Spooner Relay" dir=in action=allow protocol=TCP localport=50600 remoteip=localsubnet
+   ```
+4. **Restart Star Citizen** if it was running. The relay adds the game's telemetry lines to `USER.cfg` (with a backup first), and the game only reads that file when it starts.
+5. Optional: right-click the tray icon and tick **Start with Windows**.
+
+### 2. Connect the phone
+
+1. Put the phone on the **same network** as the game PC (home Wi-Fi). The relay refuses connections from outside your local network.
+2. Start the app. On first run it asks for:
+   - **Game PC address**: the LAN address from the relay (for example `192.168.1.50`),
+   - **Port**: `50600`,
+   - **Token**: the one you copied from the relay.
+3. Tap **Test connection**, then **Save & connect**.
+
+The **gear** in the bottom-left corner (or the phone's **Back** button) reopens these settings. Its colour shows the link: teal = connected, orange = not connected, grey = not set up.
+
+### Good to know
+
+- The game PC's `USER.cfg` and keybinds always win. A change from the phone that would remove one of your settings is refused.
+- Button presses only reach the game while **Star Citizen is the window in front** on the game PC.
+- If Star Citizen runs **as administrator**, run the relay as administrator too, or Windows blocks the key presses.
+- Traffic between the phone and the relay is **not encrypted**. Fine on your home network; don't use it on public Wi-Fi.
+- Relay problems: right-click its tray icon > **View log**.
 
 ## Build it
 
