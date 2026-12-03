@@ -1,0 +1,11 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+.cxx/
+captures/
+.kotlin/
+# Spooner's own files are downloaded at build time - never commit them
+app/src/main/assets/spooner/
+.spooner/
