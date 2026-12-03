@@ -1,3 +1,12 @@
+// Imported here because inside an Android build script "java." means the Java settings block, not the package.
+import java.net.URI
+import java.net.URLEncoder
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.time.Duration
+import java.util.concurrent.Executors
+
 plugins {
     id("com.android.application")
     id("com.chaquo.python")
@@ -72,13 +81,13 @@ abstract class FetchSpooner : DefaultTask() {
         val dir = dest.get().asFile
         val done = File(dir, ".complete")
         if (done.isFile && done.readText() == includeModels.get().toString()) return
-        val http = java.net.http.HttpClient.newBuilder()
-            .followRedirects(java.net.http.HttpClient.Redirect.NORMAL)
-            .connectTimeout(java.time.Duration.ofSeconds(20)).build()
-        fun get(url: String): java.net.http.HttpResponse<ByteArray> {
-            val b = java.net.http.HttpRequest.newBuilder(java.net.URI(url)).header("User-Agent", "Android-Port-Spooner-Systems-build")
+        val http = HttpClient.newBuilder()
+            .followRedirects(HttpClient.Redirect.NORMAL)
+            .connectTimeout(Duration.ofSeconds(20)).build()
+        fun get(url: String): HttpResponse<ByteArray> {
+            val b = HttpRequest.newBuilder(URI(url)).header("User-Agent", "Android-Port-Spooner-Systems-build")
             System.getenv("GITHUB_TOKEN")?.takeIf { it.isNotBlank() }?.let { b.header("Authorization", "Bearer $it") }
-            return http.send(b.build(), java.net.http.HttpResponse.BodyHandlers.ofByteArray())
+            return http.send(b.build(), HttpResponse.BodyHandlers.ofByteArray())
         }
 
         // 1. The list of files at that version.
@@ -102,11 +111,11 @@ abstract class FetchSpooner : DefaultTask() {
 
         // 2. Download them (8 at a time), checking each file's size.
         dir.deleteRecursively(); dir.mkdirs()
-        val pool = java.util.concurrent.Executors.newFixedThreadPool(8)
+        val pool = Executors.newFixedThreadPool(8)
         try {
             wanted.map { (path, size) ->
                 pool.submit<Unit> {
-                    val enc = path.split("/").joinToString("/") { java.net.URLEncoder.encode(it, "UTF-8").replace("+", "%20") }
+                    val enc = path.split("/").joinToString("/") { URLEncoder.encode(it, "UTF-8").replace("+", "%20") }
                     val r = get("https://raw.githubusercontent.com/${repo.get()}/${ref.get()}/$enc")
                     if (r.statusCode() != 200 || (size >= 0 && r.body().size.toLong() != size))
                         throw GradleException("Download of $path failed (HTTP ${r.statusCode()}, ${r.body().size} of $size bytes)")
