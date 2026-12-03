@@ -15,6 +15,14 @@ plugins {
 fun spoonerRepoForApp() = (findProperty("spooner.repo") as String?) ?: "citizenspooner/SpoonerSystems-Beta"
 fun spoonerVersionForApp() = (findProperty("spooner.version") as String?) ?: "main"
 
+// The app's version, shown in Android's app info and used in the APK file name.
+val appVersion = "1.0"
+
+// APK file name: Spooner-Sys-Port-G-<version>-debug.apk (or -release.apk)
+base {
+    archivesName.set("Spooner-Sys-Port-G-$appVersion")
+}
+
 android {
     namespace = "com.grrminator.spoonersystems"
     compileSdk = 36
@@ -24,7 +32,7 @@ android {
         minSdk = 26
         targetSdk = 36
         versionCode = 1
-        versionName = "0.1.0-spike"
+        versionName = appVersion
         // The app downloads each ship model from his repo, at the same version, the first time it is shown.
         buildConfigField("String", "SPOONER_MODELS_URL",
             "\"https://raw.githubusercontent.com/${spoonerRepoForApp()}/${spoonerVersionForApp()}/models/holo/\"")

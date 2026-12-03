@@ -1,4 +1,4 @@
-# Android Port of Spooner Systems (unofficial, test build)
+# Android Port of Spooner Systems (unofficial)
 
 **Ported by grrminator. All credit for Spooner Systems goes to CitizenSpooner.**
 
