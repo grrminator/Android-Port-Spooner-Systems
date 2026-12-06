@@ -655,8 +655,18 @@ public class MainActivity extends Activity {
             case "openurl": {                                             // same allow-list as UrlFrom()
                 Uri u = Uri.parse(d.optString("url", ""));
                 String h = u.getHost() == null ? "" : u.getHost().toLowerCase(Locale.ROOT);
-                if ("https".equals(u.getScheme()) && (h.equals("id.twitch.tv") || h.equals("party.citizenspooner.com")))
-                    startActivity(new Intent(Intent.ACTION_VIEW, u));
+                boolean ok = "https".equals(u.getScheme()) && (h.equals("id.twitch.tv") || h.equals("party.citizenspooner.com")
+                        || h.equals("discord.com") || h.equals("www.discord.com"));   // sign in with Twitch or Discord
+                if (!ok) { addDiag("openurl refused: " + u.getScheme() + "://" + h); break; }
+                addDiag("openurl: " + h);
+                ui.post(() -> {
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, u).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                    } catch (Exception e) {
+                        addDiag("openurl failed: " + e);
+                        Toast.makeText(this, "No browser found to open the sign-in page", Toast.LENGTH_LONG).show();
+                    }
+                });
                 break;
             }
             case "debug":                                                 // page log lines (incl. the 3D diagnostics)

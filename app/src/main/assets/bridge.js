@@ -15,17 +15,24 @@
 //    and listens for "message" events; here those go to the Android app (AndroidHost) instead.
 (function () {
   if (window.chrome && window.chrome.webview) return;
-  var listeners = [];
+  var listeners = [], lastHost = null;
   window.chrome = window.chrome || {};
   window.chrome.webview = {
     postMessage: function (m) {
       try { AndroidHost.post(typeof m === "string" ? m : JSON.stringify(m)); } catch (e) { console.log("bridge: " + e); }
     },
-    addEventListener: function (type, fn) { if (type === "message" && listeners.indexOf(fn) < 0) listeners.push(fn); },
+    addEventListener: function (type, fn) {
+      if (type !== "message" || listeners.indexOf(fn) >= 0) return;
+      listeners.push(fn);
+      // The app's "host" message (what the host can do: open links, copy...) may arrive before a script starts
+      // listening; hand the latest one to late listeners too, as the Windows app re-sends it when asked.
+      if (lastHost) setTimeout(function () { try { fn({ data: lastHost }); } catch (e) { } }, 0);
+    },
     removeEventListener: function (type, fn) { var i = listeners.indexOf(fn); if (i >= 0) listeners.splice(i, 1); }
   };
   // Android -> page (like WebView2's PostWebMessageAsString: event.data is the string)
   window.__spoonerHostDeliver = function (s) {
+    try { if (JSON.parse(s).type === "host") lastHost = s; } catch (e) { }
     var ev = { data: s };
     listeners.slice().forEach(function (fn) { try { fn(ev); } catch (e) { console.log("bridge listener: " + e); } });
   };
@@ -46,5 +53,20 @@
       return orig.call(this, type, a);
     }
     return orig.apply(this, arguments);
+  };
+})();
+
+// 4) Links that open a new window (sign in with Twitch/Discord). A phone WebView has no pop-up windows, so
+//    window.open would do nothing: send http(s) links to the app instead, which opens them in the phone's
+//    browser (only for the sites the Windows app allows).
+(function () {
+  var orig = window.open;
+  window.open = function (url) {
+    var u = String(url || "");
+    if (/^https?:\/\//i.test(u)) {
+      try { window.chrome.webview.postMessage(JSON.stringify({ type: "openurl", url: u })); } catch (e) { }
+      return null;
+    }
+    return orig ? orig.apply(window, arguments) : null;
   };
 })();
