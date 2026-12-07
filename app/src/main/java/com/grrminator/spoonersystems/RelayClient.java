@@ -34,6 +34,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  *   log    live Game.log                                            -> mirror/LIVE/Game.log
  *   cfg    USER.cfg       (game PC is the master copy)              -> mirror/LIVE/USER.cfg
  *   binds  actionmaps.xml (game PC is the master copy)              -> mirror/LIVE/user/client/0/Profiles/default/actionmaps.xml
+ *   maps   saved control profiles (game PC wins)                    -> mirror/LIVE/user/client/0/Controls/Mappings/*.xml
  *   keys   key presses to the game PC                               <- pressKey()
  *   grpc   game telemetry, tunnelled: listens on 127.0.0.1:50051 here
  *
@@ -60,7 +61,7 @@ public final class RelayClient {
     final Listener listener;
 
     private final AtomicBoolean running = new AtomicBoolean(false);
-    private volatile boolean stateUp, logUp, cfgUp, bindsUp, keysUp, gameRunning;
+    private volatile boolean stateUp, logUp, cfgUp, bindsUp, mapsUp, keysUp, gameRunning;
     private final AtomicInteger grpcConns = new AtomicInteger();
     private final AtomicInteger keysSent = new AtomicInteger();
     private final LinkedBlockingQueue<byte[]> keyQueue = new LinkedBlockingQueue<>(512);
@@ -80,6 +81,7 @@ public final class RelayClient {
 
     public File userCfg() { return new File(mirrorBuild, "USER.cfg"); }
     public File actionMaps() { return new File(mirrorBuild, "user/client/0/Profiles/default/actionmaps.xml"); }
+    public File mappingsDir() { return new File(mirrorBuild, "user/client/0/Controls/Mappings"); }
     public File gameLog() { return new File(mirrorBuild, "Game.log"); }
     public boolean isGameRunning() { return gameRunning; }
     /** True while the game PC's relay is reachable (its 2-second heartbeat is arriving). */
@@ -96,6 +98,7 @@ public final class RelayClient {
         spawn("relay-log", () -> reconnect("log", this::logLoop, v -> logUp = v));
         spawn("relay-cfg", () -> reconnect("cfg", (s, in, out) -> fileSync(in, out, userCfg(), "USER.cfg"), v -> cfgUp = v));
         spawn("relay-binds", () -> reconnect("binds", (s, in, out) -> fileSync(in, out, actionMaps(), "keybinds"), v -> bindsUp = v));
+        spawn("relay-maps", () -> reconnect("maps", (s, in, out) -> mapsSync(in, out, mappingsDir()), v -> mapsUp = v));
         spawn("relay-keys", () -> reconnect("keys", this::keysLoop, v -> keysUp = v));
         spawn("relay-grpc", this::grpcListener);
         status();
@@ -123,7 +126,7 @@ public final class RelayClient {
     private void status() {
         String s = "Game PC " + host + " | game " + (!stateUp ? "?" : gameRunning ? "running" : "off")
                 + " | log " + (logUp ? "live" : "down") + " | cfg " + (cfgUp ? "synced" : "down")
-                + " | binds " + (bindsUp ? "synced" : "down") + " | keys " + (keysUp ? keysSent.get() : "down")
+                + " | binds " + (bindsUp ? "synced" : "down") + " | profiles " + (mapsUp ? "synced" : "down") + " | keys " + (keysUp ? keysSent.get() : "down")
                 + " | gRPC " + grpcConns.get();
         listener.onStatus(s);
     }
@@ -340,6 +343,141 @@ public final class RelayClient {
             done.set(true);
             sender.interrupt();
         }
+    }
+
+    // ------------------------------------------------------------------ saved control profiles (Spooner PC side)
+
+    static final int MAX_PROFILES = 300;
+    static final java.util.regex.Pattern SAFE_PROFILE = java.util.regex.Pattern.compile("^[^\\\\/:*?\"<>|\\x00-\\x1f]{1,120}\\.xml$", java.util.regex.Pattern.CASE_INSENSITIVE);
+    static final String KNOWN_FILE = ".relay-maps-known";
+
+    static boolean safeProfileName(String n) {
+        return SAFE_PROFILE.matcher(n).matches() && !n.startsWith(".") && !n.contains("..");
+    }
+
+    /**
+     * Same rules as SpoonerRelay's MapsSync.cs, Spooner-PC side. The game PC sends all its saved profiles
+     * ('F' frames) and then 'E'; they replace any same-named file here, and profiles it no longer has (it
+     * deleted them while we were away) are removed. Only after that are profiles saved here (new or changed)
+     * sent to the game PC. Deleting a profile here is not passed on; 'G' from the game PC deletes one here.
+     */
+    private void mapsSync(DataInputStream in, OutputStream out, File dir) throws Exception {
+        dir.mkdirs();
+        final java.util.Map<String, String> agreed = new java.util.TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        final java.util.Set<String> known = loadKnown(dir);
+        final java.util.Set<String> seen = new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        final AtomicBoolean synced = new AtomicBoolean(false);
+        final AtomicBoolean done = new AtomicBoolean(false);
+        final Object gate = new Object();
+
+        Thread sender = new Thread(() -> {
+            try {
+                while (!done.get()) {
+                    Thread.sleep(1500);
+                    if (!synced.get()) continue;
+                    java.util.Map<String, byte[]> now = scanProfiles(dir);
+                    synchronized (gate) {
+                        for (java.util.Map.Entry<String, byte[]> e : now.entrySet()) {
+                            String h = hash(e.getValue());
+                            if (h.equals(agreed.get(e.getKey()))) continue;
+                            writeFrame(out, 'F', packProfile(e.getKey(), e.getValue()));
+                            agreed.put(e.getKey(), h);
+                            log("sent profile " + e.getKey() + " to the game PC (" + e.getValue().length + " bytes)");
+                        }
+                        agreed.keySet().removeIf(n -> !now.containsKey(n));   // deleted here: not passed on
+                    }
+                }
+            } catch (InterruptedException ignored) {
+            } catch (IOException e) {
+                if (!done.get()) log("profiles send: " + e.getMessage());
+            }
+        }, "relay-maps-send");
+        sender.setDaemon(true);
+        sender.start();
+
+        try {
+            for (;;) {
+                Object[] f = readFrame(in);
+                if (f == null) return;
+                char t = (char) f[0];
+                byte[] p = (byte[]) f[1];
+                synchronized (gate) {
+                    if (t == 'F') {
+                        if (p.length < 2) continue;
+                        int nl = ((p[0] & 0xFF) << 8) | (p[1] & 0xFF);
+                        if (nl == 0 || 2 + nl > p.length) continue;
+                        String name = new String(p, 2, nl, StandardCharsets.UTF_8);
+                        byte[] data = Arrays.copyOfRange(p, 2 + nl, p.length);
+                        if (!safeProfileName(name) || data.length > MAX_FILE) continue;
+                        File path = new File(dir, name);
+                        String h = hash(data);
+                        byte[] local = path.isFile() ? readBytes(path) : null;
+                        seen.add(name);
+                        if (local == null || !hash(local).equals(h)) {
+                            File tmp = new File(dir, name + ".relay-tmp");
+                            writeBytes(tmp, data);
+                            if (!tmp.renameTo(path)) { path.delete(); if (!tmp.renameTo(path)) throw new IOException("could not replace " + path); }
+                            log((local == null ? "added" : "updated") + " profile " + name + " from the game PC");
+                        }
+                        agreed.put(name, h);
+                        if (known.add(name)) saveKnown(dir, known);
+                    } else if (t == 'G') {
+                        String name = new String(p, StandardCharsets.UTF_8);
+                        if (!safeProfileName(name)) continue;
+                        new File(dir, name).delete();
+                        agreed.remove(name);
+                        known.remove(name);
+                        saveKnown(dir, known);
+                        log("removed profile " + name + " (deleted on the game PC)");
+                    } else if (t == 'E' && !synced.get()) {
+                        for (String name : new java.util.ArrayList<>(known)) {
+                            if (seen.contains(name)) continue;
+                            new File(dir, name).delete();
+                            known.remove(name);
+                            log("removed profile " + name + " (no longer on the game PC)");
+                        }
+                        saveKnown(dir, known);
+                        synced.set(true);
+                    }
+                }
+            }
+        } finally {
+            done.set(true);
+            sender.interrupt();
+        }
+    }
+
+    static java.util.Map<String, byte[]> scanProfiles(File dir) {
+        java.util.Map<String, byte[]> r = new java.util.TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        File[] fs = dir.listFiles((d, n) -> n.toLowerCase(Locale.ROOT).endsWith(".xml") && safeProfileName(n));
+        if (fs == null) return r;
+        Arrays.sort(fs, (a, b) -> a.getName().compareToIgnoreCase(b.getName()));
+        for (File f : fs) {
+            if (r.size() >= MAX_PROFILES) break;
+            if (!f.isFile() || f.length() > MAX_FILE) continue;
+            try { r.put(f.getName(), readBytes(f)); } catch (IOException ignored) { }   // being written: next pass
+        }
+        return r;
+    }
+
+    static byte[] packProfile(String name, byte[] data) {
+        byte[] n = name.getBytes(StandardCharsets.UTF_8);
+        byte[] p = new byte[2 + n.length + data.length];
+        p[0] = (byte) (n.length >> 8); p[1] = (byte) n.length;
+        System.arraycopy(n, 0, p, 2, n.length);
+        System.arraycopy(data, 0, p, 2 + n.length, data.length);
+        return p;
+    }
+
+    static java.util.Set<String> loadKnown(File dir) {
+        java.util.Set<String> s = new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        try { for (String l : readText(new File(dir, KNOWN_FILE)).split("\n")) { l = l.trim(); if (safeProfileName(l)) s.add(l); } }
+        catch (IOException ignored) { }
+        return s;
+    }
+
+    static void saveKnown(File dir, java.util.Set<String> known) {
+        try { writeText(new File(dir, KNOWN_FILE), String.join("\n", known)); } catch (IOException ignored) { }
     }
 
     // ------------------------------------------------------------------ keys

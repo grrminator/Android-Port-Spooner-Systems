@@ -129,6 +129,10 @@ def run(root, mirror_root):
         elif hasattr(mod, name):
             log("WARNING: update_info() not found - left %s() as it is" % name)
 
+    # The keybind editor's "open folder" button starts Windows Explorer; there is no such thing on a phone.
+    if hasattr(mod, "kb_open_folder"):
+        mod.kb_open_folder = lambda *a, **k: {"ok": False, "why": "opening folders isn't available on Android"}
+
     _dash = mod
     mod._android_up = True
     mod.main()                            # his ThreadingHTTPServer.serve_forever(); blocks

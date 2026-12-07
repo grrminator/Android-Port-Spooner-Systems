@@ -95,6 +95,7 @@ The **gear** in the bottom-left corner (or the phone's **Back** button) reopens 
 ### Good to know
 
 - The game PC's `USER.cfg` and keybinds always win. A change from the phone that would remove one of your settings is refused.
+- **Saved control profiles** (Spooner's KEYBINDS tab: save, share, load) are synced with the game PC's `Controls\Mappings` folder. The game PC's profiles win; profiles you save on the phone are copied to the game PC. This needs the relay version from 7 Dec 2026 or newer on the game PC.
 - Button presses only reach the game while **Star Citizen is the window in front** on the game PC.
 - If Star Citizen runs **as administrator**, run the relay as administrator too, or Windows blocks the key presses.
 - Traffic between the phone and the relay is **not encrypted**. Fine on your home network; don't use it on public Wi-Fi.
