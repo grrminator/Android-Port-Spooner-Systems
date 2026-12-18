@@ -171,7 +171,7 @@ class _Stats:
 _stats = _Stats()
 
 
-def _call(target, path, payload, timeout):
+def _call(target, path, payload, timeout, metadata=None):
     """Starts a call; yields raw response messages (bytes); raises RpcError on a non-OK status."""
     try:
         conn = _Conn(target, timeout if timeout else 10)
@@ -191,6 +191,13 @@ def _call(target, path, payload, timeout):
         ]
         if timeout:
             headers.append(("grpc-timeout", f"{max(1, int(timeout * 1000))}m"))
+        # Call metadata, e.g. ("authorization", "Bearer <passphrase>"): the game (from Spooner 0.1.63) wants its
+        # telemetry passphrase on every call. Keys must be lower case; "-bin" keys are not used here.
+        for k, v in (metadata or ()):
+            k = str(k).lower()
+            if k.startswith(":") or k in ("content-type", "te", "grpc-timeout") or k.endswith("-bin"):
+                continue
+            headers.append((k, str(v)))
         conn.h2.send_headers(sid, headers)
         conn.h2.send_data(sid, struct.pack(">?I", False, len(payload)) + payload, end_stream=True)
         conn._flush()
@@ -243,7 +250,7 @@ class _UnaryStream:
 
     def __call__(self, request, timeout=None, metadata=None, **_):
         payload = self.ser(request) if self.ser else request
-        for raw in _call(self.ch.target, self.path, payload, timeout):
+        for raw in _call(self.ch.target, self.path, payload, timeout, metadata):
             yield self.de(raw) if self.de else raw
 
 
@@ -254,7 +261,7 @@ class _UnaryUnary:
     def __call__(self, request, timeout=None, metadata=None, **_):
         payload = self.ser(request) if self.ser else request
         result = None
-        for raw in _call(self.ch.target, self.path, payload, timeout or 30):
+        for raw in _call(self.ch.target, self.path, payload, timeout or 30, metadata):
             result = raw
         if result is None:
             raise RpcError(StatusCode.INTERNAL, "no response message")

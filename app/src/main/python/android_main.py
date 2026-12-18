@@ -129,6 +129,10 @@ def run(root, mirror_root):
         elif hasattr(mod, name):
             log("WARNING: update_info() not found - left %s() as it is" % name)
 
+    # Spooner 0.1.63+ asks Windows whether the game folder is on a network drive; a phone has none.
+    if hasattr(mod, "on_network_drive"):
+        mod.on_network_drive = lambda *a, **k: False
+
     # The keybind editor's "open folder" button starts Windows Explorer; there is no such thing on a phone.
     if hasattr(mod, "kb_open_folder"):
         mod.kb_open_folder = lambda *a, **k: {"ok": False, "why": "opening folders isn't available on Android"}

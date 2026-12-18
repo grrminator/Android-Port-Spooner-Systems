@@ -34,6 +34,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  *   log    live Game.log                                            -> mirror/LIVE/Game.log
  *   cfg    USER.cfg       (game PC is the master copy)              -> mirror/LIVE/USER.cfg
  *   binds  actionmaps.xml (game PC is the master copy)              -> mirror/LIVE/user/client/0/Profiles/default/actionmaps.xml
+ *   attrs  attributes.xml, the game's Options (game PC only: read-only here) -> .../Profiles/default/attributes.xml
+ *          Spooner 0.1.63+ reads the game's telemetry passphrase from it.
  *   maps   saved control profiles (game PC wins)                    -> mirror/LIVE/user/client/0/Controls/Mappings/*.xml
  *   keys   key presses to the game PC                               <- pressKey()
  *   grpc   game telemetry, tunnelled: listens on 127.0.0.1:50051 here
@@ -61,7 +63,7 @@ public final class RelayClient {
     final Listener listener;
 
     private final AtomicBoolean running = new AtomicBoolean(false);
-    private volatile boolean stateUp, logUp, cfgUp, bindsUp, mapsUp, keysUp, gameRunning;
+    private volatile boolean stateUp, logUp, cfgUp, bindsUp, mapsUp, attrsUp, keysUp, gameRunning;
     private final AtomicInteger grpcConns = new AtomicInteger();
     private final AtomicInteger keysSent = new AtomicInteger();
     private final LinkedBlockingQueue<byte[]> keyQueue = new LinkedBlockingQueue<>(512);
@@ -81,6 +83,7 @@ public final class RelayClient {
 
     public File userCfg() { return new File(mirrorBuild, "USER.cfg"); }
     public File actionMaps() { return new File(mirrorBuild, "user/client/0/Profiles/default/actionmaps.xml"); }
+    public File attributes() { return new File(mirrorBuild, "user/client/0/Profiles/default/attributes.xml"); }
     public File mappingsDir() { return new File(mirrorBuild, "user/client/0/Controls/Mappings"); }
     public File gameLog() { return new File(mirrorBuild, "Game.log"); }
     public boolean isGameRunning() { return gameRunning; }
@@ -98,6 +101,7 @@ public final class RelayClient {
         spawn("relay-log", () -> reconnect("log", this::logLoop, v -> logUp = v));
         spawn("relay-cfg", () -> reconnect("cfg", (s, in, out) -> fileSync(in, out, userCfg(), "USER.cfg"), v -> cfgUp = v));
         spawn("relay-binds", () -> reconnect("binds", (s, in, out) -> fileSync(in, out, actionMaps(), "keybinds"), v -> bindsUp = v));
+        spawn("relay-attrs", () -> reconnect("attrs", (s, in, out) -> fileSync(in, out, attributes(), "game options"), v -> attrsUp = v));
         spawn("relay-maps", () -> reconnect("maps", (s, in, out) -> mapsSync(in, out, mappingsDir()), v -> mapsUp = v));
         spawn("relay-keys", () -> reconnect("keys", this::keysLoop, v -> keysUp = v));
         spawn("relay-grpc", this::grpcListener);
@@ -126,7 +130,7 @@ public final class RelayClient {
     private void status() {
         String s = "Game PC " + host + " | game " + (!stateUp ? "?" : gameRunning ? "running" : "off")
                 + " | log " + (logUp ? "live" : "down") + " | cfg " + (cfgUp ? "synced" : "down")
-                + " | binds " + (bindsUp ? "synced" : "down") + " | profiles " + (mapsUp ? "synced" : "down") + " | keys " + (keysUp ? keysSent.get() : "down")
+                + " | binds " + (bindsUp ? "synced" : "down") + " | profiles " + (mapsUp ? "synced" : "down") + " | options " + (attrsUp ? "synced" : "down") + " | keys " + (keysUp ? keysSent.get() : "down")
                 + " | gRPC " + grpcConns.get();
         listener.onStatus(s);
     }
